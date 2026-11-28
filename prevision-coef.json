@@ -1,21 +1,21 @@
 {
-  "fecha_ajuste": "2026-11-15",
-  "datos_hasta": "2026/11/16",
-  "semanas_objetivo": "2026/09/07 - 2026/11/16",
-  "observaciones": 3694,
+  "fecha_ajuste": "2026-11-22",
+  "datos_hasta": "2026/11/23",
+  "semanas_objetivo": "2026/09/07 - 2026/11/23",
+  "observaciones": 4254,
   "ponderacion": "vida media 2 semanas (cada semana pesa ~0,71 de la siguiente)",
-  "auc_validacion_rodante": 0.772,
+  "auc_validacion_rodante": 0.774,
   "coef": {
-    "b": -1.6764,
-    "sem1": 1.5416,
-    "sem2": 0.1572,
-    "V": 0.0236,
-    "U": -0.0508,
-    "B": -0.1165
+    "b": -1.8471,
+    "sem1": 1.6327,
+    "sem2": 0.0015,
+    "V": -0.0246,
+    "U": -0.0618,
+    "B": -0.1361
   },
   "rango_registrados": {
-    "bajo": 0.66,
-    "alto": 1.58,
+    "bajo": 0.36,
+    "alto": 1.59,
     "nota": "real/previsto en la validación rodante desde la 6ª semana, excluyendo el mejor y el peor caso"
   }
 }
