@@ -33,11 +33,20 @@
  *     (cociente real/previsto de la validación rodante, sin el mejor ni el peor caso).
  *   - Incorporaciones nuevas: valor central = las de la última semana; rango = mínimo y máximo
  *     de las últimas 4 semanas (primera aparición de cada fila de la hoja).
+ *
+ * Inercia de la cotización (desde el 2026-12-05, opcional): si prevision-coef.json trae un bloque
+ * "inercia" y la hoja está en inercia.aplicar_a, se lee también la hoja de cotizaciones de ese
+ * mercado (sheets-config.json -> "cotizaciones") y a cada valor se le suma al logit
+ *   c0 + c1 · x,   x = ln(precio última semana / precio semana anterior) recortado a ±recorte.
+ * Solo se aplica si la última fecha de la hoja de cotizaciones coincide con la de la hoja de
+ * Highs; si falta el precio de un valor, ese valor se calcula sin inercia (x = 0). Si la hoja de
+ * cotizaciones no se puede leer, la previsión se hace sin inercia, como antes.
  */
 
 let COEF = { b: -1.2693, sem1: 1.6621, sem2: 0.2436, V: -0.0337, U: -0.058, B: -0.1756 };
 let COEF_FECHA = "2026-11-07";
 let PREV_RANGE = { bajo: 0.94, alto: 1.57 };
+let PREV_INERCIA = null; // { aplicar_a: [hojas], c0, c1, recorte } leído de prevision-coef.json
 
 async function loadPrevisionCoef() {
   try {
@@ -54,6 +63,10 @@ async function loadPrevisionCoef() {
     if (rg && Number.isFinite(Number(rg.bajo)) && Number.isFinite(Number(rg.alto)) && Number(rg.bajo) <= Number(rg.alto)) {
       PREV_RANGE = { bajo: Number(rg.bajo), alto: Number(rg.alto) };
     }
+    const ine = j && j.inercia;
+    PREV_INERCIA = (ine && Array.isArray(ine.aplicar_a) && ["c0", "c1", "recorte"].every(k => Number.isFinite(Number(ine[k]))))
+      ? { aplicar_a: ine.aplicar_a.map(String), c0: Number(ine.c0), c1: Number(ine.c1), recorte: Math.abs(Number(ine.recorte)) }
+      : null;
   } catch (e) { /* se mantienen los coeficientes por defecto */ }
 }
 const PREV_DEFAULT_SHEET = "NASDAQ High";
@@ -66,24 +79,68 @@ const PREV_CACHE = {};    // hoja -> estado ya calculado (no se vuelve a leer al
 // "NASDAQ High" -> "NASDAQ"; "NYSE American High" -> "NYSE American"
 function prevMarketLabel(sheetName) { return String(sheetName || "").replace(/\s*High\s*$/i, "").trim(); }
 
-function prevProbability(V, U, B) {
+// inercia (opcional): { c0, c1, x } -> se suma c0 + c1·x al logit
+function prevProbability(V, U, B, inercia) {
   const sem1 = U >= 1 ? 1 : 0;
   const sem2 = (U >= 2 || (U === 0 && B === 1)) ? 1 : 0;
-  const z = COEF.b + COEF.sem1 * sem1 + COEF.sem2 * sem2 + COEF.V * V + COEF.U * U + COEF.B * B;
+  let z = COEF.b + COEF.sem1 * sem1 + COEF.sem2 * sem2 + COEF.V * V + COEF.U * U + COEF.B * B;
+  if (inercia) z += inercia.c0 + inercia.c1 * (Number.isFinite(inercia.x) ? inercia.x : 0);
   return 1 / (1 + Math.exp(-z));
 }
 
+// Fecha de cabecera -> "AAAA/MM/DD" (admite AAAA/MM/DD, AAAA-MM-DD y DD/MM/AAAA)
+function prevNormDate(h) {
+  const t = String(h || "").trim();
+  let m = t.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
+  if (m) return `${m[1]}/${m[2].padStart(2, "0")}/${m[3].padStart(2, "0")}`;
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return `${m[3]}/${m[2].padStart(2, "0")}/${m[1].padStart(2, "0")}`;
+  return null;
+}
+function prevNum(v) {
+  let t = String(v == null ? "" : v).trim().replace(/\s/g, "");
+  if (t === "") return NaN;
+  if (t.includes(",") && !t.includes(".")) t = t.replace(",", ".");
+  else if (t.includes(",") && t.includes(".")) t = t.replace(/,/g, "");
+  return Number(t);
+}
+
+// Hoja de cotizaciones (Ticker, Nombre, una columna de precio por semana) -> { lastDate, x: {ticker: inercia} }
+// x = ln(último precio / precio de la semana anterior), recortado a ±recorte. Se usan las dos
+// últimas columnas de fecha de la cabecera, por posición (si falta un precio, ese valor no tiene x).
+function prevInerciaFromCsv(csvRows, recorte) {
+  const header = csvRows[0] || [];
+  const di = header.map((h, i) => prevNormDate(h) ? i : -1).filter(i => i >= 0);
+  if (di.length < 2) return null;
+  const iLast = di[di.length - 1], iPrev = di[di.length - 2];
+  const x = {};
+  csvRows.slice(1).forEach(r => {
+    const t = String((r && r[0]) || "").trim();
+    if (!t) return;
+    const a = prevNum(r[iLast]), b = prevNum(r[iPrev]);
+    if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+      x[t] = Math.max(-recorte, Math.min(recorte, Math.log(a / b)));
+    }
+  });
+  return { lastDate: prevNormDate(header[iLast]), x };
+}
+
 // records: [{Ticker, V, U, B, ...}] (valores como texto o número)
-function computePrevision(records) {
+// inercia (opcional): { c0, c1, x: {ticker: valor} }
+function computePrevision(records, inercia) {
   const rows = records
     .map(r => ({ Ticker: r.Ticker, V: Number(r.V), U: Number(r.U), B: Number(r.B) }))
     .filter(r => r.Ticker && Number.isFinite(r.V) && Number.isFinite(r.U) && Number.isFinite(r.B) && r.V >= 1)
-    .map(r => ({ ...r, p: prevProbability(r.V, r.U, r.B) }))
+    .map(r => {
+      const x = inercia ? inercia.x[r.Ticker] : undefined;
+      return { ...r, x, p: prevProbability(r.V, r.U, r.B, inercia ? { c0: inercia.c0, c1: inercia.c1, x } : null) };
+    })
     .sort((a, b) => b.p - a.p || b.V - a.V || a.Ticker.localeCompare(b.Ticker));
   const expectedRegistered = rows.reduce((s, r) => s + r.p, 0);
   // Altas nuevas de la última semana: primera aparición justo en la última fecha (V = 1, U = 1).
   const newLastWeek = rows.filter(r => r.V === 1 && r.U === 1).length;
-  return { rows, top: rows.slice(0, PREV_TOP), expectedRegistered, newLastWeek };
+  const inerciaInfo = inercia ? { conPrecio: rows.filter(r => Number.isFinite(r.x)).length } : null;
+  return { rows, top: rows.slice(0, PREV_TOP), expectedRegistered, newLastWeek, inerciaInfo };
 }
 
 // Igual que rowsToRecords() de app.js (estadísticas = últimas 7 columnas), pero quitando antes
@@ -150,6 +207,9 @@ function prevSummaryText(s) {
       `+ ≈ ${s.newLastWeek} incorporaciones nuevas, que el modelo no puede anticipar y se estiman iguales a las de la última semana` +
       `${s.lastWeekLabel ? " (" + s.lastWeekLabel + ")" : ""} (rango ${r.nMin} – ${r.nMax}, mínimo y máximo de las últimas ${(s.newHistory || []).length || 1} semanas). ` +
       `El total depende mucho del tono del mercado, que el modelo no ve: el rango es orientativo. ` +
+      (s.inerciaInfo
+        ? `Incluye la inercia de la cotización (variación de la última semana; ${s.inerciaInfo.conPrecio} de ${s.rows.length} valores con precio). `
+        : "") +
       `Valores sin SPAC's, igual que la hoja. Modelo ajustado el ${COEF_FECHA}.`,
   };
 }
@@ -203,7 +263,7 @@ function buildPrevisionPdfDoc() {
   doc.setFontSize(14);
   doc.text(`Previsión de Highs — ${prevMarketLabel(s.sheet)}${s.nextWeekLabel ? " — semana del " + s.nextWeekLabel : ""}`, 40, 40);
   doc.setFontSize(9);
-  doc.text(`Datos hasta el ${s.lastWeekLabel || "—"} · Generado el ${new Date().toLocaleDateString("es-ES")} · Regresión logística (V, U, B y últimas 2 semanas)`, 40, 56);
+  doc.text(`Datos hasta el ${s.lastWeekLabel || "—"} · Generado el ${new Date().toLocaleDateString("es-ES")} · Regresión logística (V, U, B y últimas 2 semanas${s.inerciaInfo ? "; con inercia de la cotización" : ""})`, 40, 56);
   doc.autoTable({
     head: [["#", "Ticker", "Prob. High", "V", "U", "B"]],
     body: s.top.map((r, i) => [i + 1, r.Ticker, prevPct(r.p), r.V, r.U, r.B]),
@@ -248,7 +308,8 @@ async function loadPrevision(sheetName) {
       });
       const csvRows = parseCsv(text);
       const labels = prevWeekLabels(csvRows[0]);
-      PREV_CACHE[name] = { sheet: name, ...computePrevision(prevRecords(csvRows)), newHistory: prevNewEntriesHistory(csvRows),
+      const inercia = await prevLoadInercia(name, csvRows[0]);
+      PREV_CACHE[name] = { sheet: name, ...computePrevision(prevRecords(csvRows), inercia), newHistory: prevNewEntriesHistory(csvRows),
         nextWeekLabel: labels.next, lastWeekLabel: labels.last };
     }
     PREV_STATE = PREV_CACHE[name];
@@ -257,6 +318,22 @@ async function loadPrevision(sheetName) {
     $("prevSubtitle").textContent = `No se pudo calcular la previsión: ${e.message || e}`;
   }
   renderPrevision();
+}
+
+// Lee la hoja de cotizaciones del mercado si la inercia se aplica a esta hoja. Devuelve
+// { c0, c1, x } o null (sin inercia) si no procede, no se puede leer o las fechas no cuadran.
+async function prevLoadInercia(name, highHeader) {
+  try {
+    if (!PREV_INERCIA || !PREV_INERCIA.aplicar_a.includes(name)) return null;
+    const id = PREV_CONFIG && PREV_CONFIG.cotizaciones && PREV_CONFIG.cotizaciones[name];
+    if (!id) return null;
+    const r = await fetch(csvUrlFor(id) + "&headers=1");
+    if (!r.ok) return null;
+    const res = prevInerciaFromCsv(parseCsv(await r.text()), PREV_INERCIA.recorte);
+    const highDates = (highHeader || []).map(prevNormDate).filter(Boolean);
+    if (!res || !highDates.length || res.lastDate !== highDates[highDates.length - 1]) return null;
+    return { c0: PREV_INERCIA.c0, c1: PREV_INERCIA.c1, x: res.x };
+  } catch (e) { return null; }
 }
 
 // Rellena el selector de hoja con las hojas de sheets-config.json (NASDAQ por defecto) y
@@ -314,4 +391,4 @@ if (typeof document !== "undefined" && document.getElementById("view-prevision")
   setupPrevisionView();
 }
 
-if (typeof module !== "undefined") module.exports = { prevNewEntriesHistory, prevTotalRange, prevSummaryText, prevMarketLabel, prevRecords, computePrevision, prevProbability, prevWeekLabels };
+if (typeof module !== "undefined") module.exports = { prevInerciaFromCsv, prevNormDate, prevNum, prevNewEntriesHistory, prevTotalRange, prevSummaryText, prevMarketLabel, prevRecords, computePrevision, prevProbability, prevWeekLabels };
