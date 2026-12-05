@@ -4,5 +4,10 @@
     "NASDAQ High": "1EyYCLyJHbsXURjsuclGCjb5eIUu9PxFEbqmHLTsrMfE",
     "NYSE High": "1HEOVWTz4mFukcG2AID_c8jwbpB1yOuH3DcW2kWASgak",
     "NYSE American High": "10xJWTYVItp0LkHn8u9SCLDpg07rXoBvmhRUhKLgAlF8"
+  },
+  "cotizaciones": {
+    "NASDAQ High": "1NAS-9C8IRIswpeT_E9gxNd869UtzEFEbhMBjF9W-nf0",
+    "NYSE High": "1o0REDA_1Zmli4jfgthOfGVpNsbEqlqgCy1AyJ64hF5s",
+    "NYSE American High": "1ouBfvrA-IXAml6Z1om_8yz0IdOZ-a8V8ePj0ubXNpXw"
   }
 }
