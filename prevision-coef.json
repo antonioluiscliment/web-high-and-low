@@ -1,21 +1,21 @@
 {
-  "fecha_ajuste": "2026-12-05",
-  "datos_hasta": "2026/12/07",
-  "semanas_objetivo": "2026/09/07 - 2026/12/07",
-  "observaciones": 5405,
+  "fecha_ajuste": "2026-12-12",
+  "datos_hasta": "2026/12/14",
+  "semanas_objetivo": "2026/09/07 - 2026/12/14",
+  "observaciones": 5979,
   "ponderacion": "vida media 2 semanas (cada semana pesa ~0,71 de la siguiente)",
-  "auc_validacion_rodante": 0.765,
+  "auc_validacion_rodante": 0.768,
   "coef": {
-    "b": -2.0127,
-    "sem1": 1.6402,
-    "sem2": 0.343,
-    "V": 0.0866,
-    "U": -0.2156,
-    "B": -0.0595
+    "b": -2.0632,
+    "sem1": 1.1488,
+    "sem2": 0.4068,
+    "V": 0.0557,
+    "U": -0.0911,
+    "B": -0.0898
   },
   "rango_registrados": {
     "bajo": 0.37,
-    "alto": 1.86,
+    "alto": 1.88,
     "nota": "real/previsto en la validación rodante desde la 6ª semana, excluyendo el mejor y el peor caso"
   },
   "inercia": {
@@ -23,8 +23,8 @@
       "NASDAQ High"
     ],
     "c0": 0,
-    "c1": 5.805,
+    "c1": 3.256,
     "recorte": 0.5,
-    "nota": "logit += c0 + c1·x, x = ln(precio última semana / semana anterior) recortado a ±recorte, de la hoja de cotizaciones del mismo mercado. Ajustado con las semanas objetivo 2026/11/23 - 2026/12/07 (misma ponderación, vida media 2 semanas), c0 fijado en 0 para no desplazar el total. NYSE no se incluye: fuera de muestra no mejora."
+    "nota": "logit += c0 + c1·x, x = ln(precio última semana / semana anterior) recortado a ±recorte, de la hoja de cotizaciones del mismo mercado. Ajustado con las semanas objetivo 2026/11/23 - 2026/12/14 (misma ponderación, vida media 2 semanas), c0 fijado en 0 para no desplazar el total. NYSE no se incluye: fuera de muestra no mejora."
   }
 }
